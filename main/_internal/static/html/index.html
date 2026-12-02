@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>中国旅游最优路线规划系统</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;display:flex;height:100vh;overflow:hidden}
+.left{width:260px;padding:10px;overflow:auto;border-right:1px #ccc solid}
+#map{flex:1;height:100%}
+.bottom{position:absolute;bottom:0;width:100%;background:#fff;padding:10px;border-top:1px #ccc solid;max-height:240px;overflow:auto}
+.box{margin-bottom:15px;padding:8px;border:1px #ddd solid}
+button{padding:4px 10px;cursor:pointer}
+h4{margin:4px 0 8px 0}
+</style>
+</head>
+<body>
+<div class="left">
+    <div class="box">
+        <h4>城市选择</h4>
+        <div id="cityList"></div>
+    </div>
+    <div class="box">
+        <button onclick="calc()">开始计算</button>
+    </div>
+    <div class="box">
+        <h4>已保存路线</h4>
+        <div id="routeList"></div>
+    </div>
+</div>
+<div id="map"></div>
+<div class="bottom">
+    <div id="result"></div>
+</div>
+<script>
+let map = L.map('map').setView([35,104],4);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+let cityData = [];
+let markers = [];
+let lines = [];
+let lastResult = null;
+
+async function loadCities(){
+    let res = await fetch("/api/cities");
+    let d = await res.json();
+    cityData = d.cities;
+    let html = "";
+    cityData.forEach(c=>{
+        html += `<label><input type="checkbox" value="${c.id}">${c.name}(${c.category})</label><br>`
+    })
+    document.getElementById("cityList").innerHTML = html;
+}
+
+function getSelected(){
+    let arr = [];
+    document.querySelectorAll("#cityList input:checked").forEach(i=>arr.push(i.value))
+    return arr;
+}
+
+async function calc(){
+    let ids = getSelected();
+    if(ids.length<2){alert("至少选2个城市");return}
+    let res = await fetch("/api/calc",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({ids:ids})
+    })
+    let data = await res.json();
+    lastResult = data;
+    drawMap(ids, data);
+    showResult(data);
+}
+
+function drawMap(selIds, result){
+    lines.forEach(l=>map.removeLayer(l));
+    markers.forEach(m=>map.removeLayer(m));
+    lines=[];markers=[];
+    let selCity = cityData.filter(c=>selIds.includes(String(c.id)));
+    selCity.forEach(c=>{
+        let m = L.marker([c.lat,c.lon]).addTo(map).bindPopup(`${c.name}<br>${c.desc}`);
+        markers.push(m);
+    })
+    let colors = ["red","blue","green"];
+    let all = [result.ga.seq, result.aco.seq, result.two.seq];
+    all.forEach((seq,idx)=>{
+        let pts = seq.map(i=>[selCity[i].lat, selCity[i].lon])
+        let line = L.polyline(pts,{color:colors[idx],weight:3}).addTo(map);
+        lines.push(line);
+    })
+}
+
+function showResult(d){
+    let selIds = getSelected();
+    let selCity = cityData.filter(c=>selIds.includes(String(c.id)));
+    let html = `
+    <div style="display:flex;gap:30px;flex-wrap:wrap">
+    <div>
+        <h5>遗传算法</h5>
+        顺序:${d.ga.seq.map(i=>selCity[i].name).join(" → ")}<br>
+        总里程:${d.ga.dist} km 耗时:${d.ga.time} ms<br>
+        <button onclick="expGpx('${d.ga.seq.join(',')}')">导出GPX</button>
+        <button onclick="expGeo('${d.ga.seq.join(',')}')">导出GeoJSON</button>
+    </div>
+    <div>
+        <h5>蚁群算法</h5>
+        顺序:${d.aco.seq.map(i=>selCity[i].name).join(" → ")}<br>
+        总里程:${d.aco.dist} km 耗时:${d.aco.time} ms<br>
+        <button onclick="expGpx('${d.aco.seq.join(',')}')">导出GPX</button>
+        <button onclick="expGeo('${d.aco.seq.join(',')}')">导出GeoJSON</button>
+    </div>
+    <div>
+        <h5>2‑opt算法</h5>
+        顺序:${d.two.seq.map(i=>selCity[i].name).join(" → ")}<br>
+        总里程:${d.two.dist} km 耗时:${d.two.time} ms<br>
+        <button onclick="expGpx('${d.two.seq.join(',')}')">导出GPX</button>
+        <button onclick="expGeo('${d.two.seq.join(',')}')">导出GeoJSON</button>
+    </div>
+    </div>
+    <div style="margin-top:8px">
+        <input placeholder="路线名称" id="rName">
+        <button onclick="saveRoute()">保存路线</button>
+    </div>
+    `
+    document.getElementById("result").innerHTML = html;
+}
+
+async function expG(seq, t){
+    let r = await fetch(`/api/export/${t}`,{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({seq:seq, ids:getSelected()})
+    })
+    let blob = await r.blob();
+    let a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = t=="gpx"?"route.gpx":"route.geojson";
+    a.click();
+}
+function expGpx(s){expG(s,"gpx")}
+function expGeo(s){expG(s,"geojson")}
+
+async function saveRoute(){
+    let name = document.getElementById("rName").value.trim();
+    if(!name)return alert("请输入路线名称");
+    let ids = getSelected();
+    if(!lastResult) return alert("请先计算路线");
+    await fetch("/api/save",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+            name,ids,
+            ga:[lastResult.ga.seq,lastResult.ga.dist,lastResult.ga.time],
+            aco:[lastResult.aco.seq,lastResult.aco.dist,lastResult.aco.time],
+            two:[lastResult.two.seq,lastResult.two.dist,lastResult.two.time]
+        })
+    })
+    alert("保存成功");
+    loadRoutes();
+}
+
+async function loadRoutes(){
+    let res = await fetch("/api/routes");
+    let d = await res.json();
+    let html = "";
+    d.routes.forEach(r=>{
+        html += `<div>${r.name} <button onclick="alert('加载功能需要扩展开发')">加载</button></div>`
+    })
+    document.getElementById("routeList").innerHTML = html;
+}
+
+window.onload = ()=>{
+    loadCities();
+    loadRoutes();
+}
+</script>
+</body>
+</html>

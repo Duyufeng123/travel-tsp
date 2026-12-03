@@ -12,8 +12,8 @@ No Python installation required. The application ships as a self-contained Windo
 
 | Step | Action |
 | --- | --- |
-| 1 | Download [`main.zip`](./main.zip) (≈ 23 MB) and extract it to any folder |
-| 2 | Double-click `main.exe` |
+| 1 | Click **Code → Download ZIP** at the top of this page, then extract to any folder |
+| 2 | Double-click `main\main.exe` |
 | 3 | Open **http://127.0.0.1:8000** in a browser |
 | 4 | Select at least two cities, click **开始计算 / Start Calculation** |
 | 5 | Stop the server with `Ctrl + C` in the console window |
@@ -22,7 +22,7 @@ No Python installation required. The application ships as a self-contained Windo
 >
 > Requires Windows 10/11 (64-bit) and an internet connection for the OpenStreetMap base layer. The algorithms run offline; only the map tiles are fetched remotely.
 
-For a full walkthrough, troubleshooting and a source-deployment route, see [`docs/安装说明.md`](./docs/安装说明.md).
+For a full walkthrough, troubleshooting and a source-deployment route, see [`docs/INSTALL.md`](./docs/INSTALL.md).
 
 ---
 
@@ -55,13 +55,13 @@ Default dataset: Beijing, Shanghai, Xi'an, Chengdu, Hangzhou. As a correctness c
 
 | Path | Description |
 | --- | --- |
-| `main.zip` | Prebuilt Windows executable — extract and run, no dependencies |
-| [`docs/论文正文.pdf`](./docs/论文正文.pdf) | **Diploma thesis, 52 pages — readable directly in the browser** |
-| [`docs/论文正文.doc`](./docs/论文正文.doc) | Thesis source document (Word format, authoritative for typesetting) |
-| [`docs/用户手册.docx`](./docs/用户手册.docx) | User manual — step-by-step operating guide for end users |
-| [`docs/安装指南.docx`](./docs/安装指南.docx) | Appendix C — detailed installation and configuration guide |
-| [`docs/安装说明.md`](./docs/安装说明.md) | Quick installation guide (Chinese), including verification checklist |
-| [`docs/源码清单.txt`](./docs/源码清单.txt) | Module-level source listing and project structure |
+| [`main/`](./main) | Prebuilt Windows executable (`main.exe`, `_internal`, `travel.db`) — run directly, no dependencies |
+| [`docs/thesis.pdf`](./docs/thesis.pdf) | **Diploma thesis, 52 pages — readable directly in the browser** |
+| [`docs/main.doc`](./docs/main.doc) | Thesis source document (Word format, authoritative for typesetting) |
+| [`docs/user.docx`](./docs/user.docx) | User manual — step-by-step operating guide for end users |
+| [`docs/Appendix C Installation and Configuration Guide.docx`](<./docs/Appendix C Installation and Configuration Guide.docx>) | Appendix C — detailed installation and configuration guide |
+| [`docs/INSTALL.md`](./docs/INSTALL.md) | Quick installation and run guide, including the verification checklist |
+| [`docs/中国旅游 TSP 路线规划 Web 应用完整实现技术栈：Python.txt`](<./docs/中国旅游 TSP 路线规划 Web 应用完整实现技术栈：Python.txt>) | Module-level source listing and project structure |
 
 ---
 
@@ -78,8 +78,8 @@ Default dataset: Beijing, Shanghai, Xi'an, Chengdu, Hangzhou. As a correctness c
 
 本项目为中国旅游多城市路线规划 Web 应用：用户勾选城市后，系统用遗传算法、蚁群算法、2-opt 局部搜索三种启发式方法分别求解旅行商问题（TSP），在地图上以三种颜色绘制路线，并给出总里程与运行耗时的对比，支持导出 GPX / GeoJSON 及保存历史路线。
 
-**运行方式**：下载 `main.zip` 解压，双击 `main.exe`，浏览器打开 `http://127.0.0.1:8000`。无需安装 Python，仅支持 Windows 10/11 64 位。注意 `main.exe`、`_internal` 目录与 `travel.db` 必须放在同一层目录下。
+**运行方式**：在仓库页面点 **Code → Download ZIP** 下载整个项目并解压，双击 `main\main.exe`，浏览器打开 `http://127.0.0.1:8000`。无需安装 Python，仅支持 Windows 10/11 64 位。注意 `main.exe`、`_internal` 目录与 `travel.db` 必须放在同一层目录下。
 
-**文档**：论文正文以 `docs/论文正文.pdf` 为准（可在网页直接阅读），`.doc` 为排版原件；其余文档见上表。详细安装步骤与故障排查见 [`docs/安装说明.md`](./docs/安装说明.md)。
+**文档**：论文正文以 `docs/thesis.pdf` 为准（可在网页直接阅读），`docs/main.doc` 为排版原件；其余文档见上表。详细安装步骤与故障排查见 [`docs/INSTALL.md`](./docs/INSTALL.md)。
 
 </details>

@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Travel Application for the PRC</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: Arial, sans-serif; height: 100vh; display: flex; }
+
+  #sidebar {
+    width: 340px; padding: 16px; background: #f7f7f7;
+    border-right: 1px solid #ddd; overflow-y: auto;
+  }
+  h1 { font-size: 18px; margin-bottom: 12px; }
+  label { display: block; font-weight: bold; margin: 12px 0 4px; font-size: 13px; }
+
+  select, input[type="text"], input[type="number"] {
+    width: 100%; padding: 6px; border: 1px solid #ccc; border-radius: 4px;
+  }
+
+  #cities { height: 220px; }
+
+  button {
+    width: 100%; padding: 10px; margin-top: 10px;
+    background: #c0392b; color: #fff; border: none;
+    border-radius: 4px; cursor: pointer; font-size: 14px;
+  }
+  button:hover { background: #a93226; }
+
+  .secondary { background: #2c3e50; }
+  .secondary:hover { background: #1f2d3a; }
+
+  #result { margin-top: 16px; padding: 12px; background: #fff; border: 1px solid #ddd; border-radius: 4px; font-size: 13px; }
+  #result ol { padding-left: 20px; margin-top: 6px; }
+
+  #map { flex: 1; height: 100vh; }
+</style>
+</head>
+<body>
+
+<div id="sidebar">
+  <h1>China Travel Route Planner</h1>
+
+  <label for="cities">Select cities (Ctrl / Cmd for multiple)</label>
+  <select id="cities" multiple></select>
+
+  <label for="algorithm">Algorithm</label>
+  <select id="algorithm">
+    <option value="ga">Genetic Algorithm (GA)</option>
+    <option value="aco">Ant Colony Optimization (ACO)</option>
+    <option value="two_opt">2-opt Local Search</option>
+  </select>
+
+  <button id="run-btn">Start Calculation</button>
+
+  <label for="route-name">Route name (for saving)</label>
+  <input id="route-name" type="text" placeholder="e.g. Round trip 1"/>
+
+  <button id="save-btn" class="secondary">Save Route</button>
+  <button id="gpx-btn" class="secondary">Export GPX</button>
+  <button id="geojson-btn" class="secondary">Export GeoJSON</button>
+
+  <div id="result"></div>
+</div>
+
+<div id="map"></div>
+
+<script>
+const API = "";
+
+const citiesSelect = document.getElementById("cities");
+const resultBox = document.getElementById("result");
+
+let map = L.map("map").setView([35, 105], 4);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png").addTo(map);
+
+let polyline = null;
+let markers = [];
+
+async function loadCities() {
+  const res = await fetch(API + "/api/cities");
+  const data = await res.json();
+  data.forEach(c => {
+    const opt = document.createElement("option");
+    opt.value = c.id;
+    opt.textContent = c.name_en + " — " + c.name_zh;
+    citiesSelect.appendChild(opt);
+  });
+}
+
+function clearMap() {
+  if (polyline) { map.removeLayer(polyline); polyline = null; }
+  markers.forEach(m => map.removeLayer(m));
+  markers = [];
+}
+
+function selectedIds() {
+  return Array.from(citiesSelect.selectedOptions).map(o => parseInt(o.value));
+}
+
+document.getElementById("run-btn").onclick = async () => {
+  const ids = selectedIds();
+  if (ids.length < 2) { alert("Select at least 2 cities."); return; }
+
+  const algorithm = document.getElementById("algorithm").value;
+  resultBox.innerHTML = "Calculating…";
+
+  const res = await fetch(API + "/api/optimize", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ city_ids: ids, algorithm })
+  });
+
+  if (!res.ok) {
+    const err = await res.json();
+    resultBox.innerHTML = "<strong>Error:</strong> " + (err.detail || res.statusText);
+    return;
+  }
+
+  const data = await res.json();
+  drawRoute(data);
+  showResult(data);
+};
+
+function drawRoute(data) {
+  clearMap();
+
+  const pts = data.route.map(c => [c.lat, c.lng]);
+
+  polyline = L.polyline(pts, { color: "#c0392b", weight: 4 }).addTo(map);
+
+  data.route.forEach((c, i) => {
+    const m = L.marker([c.lat, c.lng]).addTo(map)
+      .bindPopup(`<strong>${i + 1}. ${c.name_en} (${c.name_zh})</strong>`);
+    markers.push(m);
+  });
+
+  map.fitBounds(polyline.getBounds(), { padding: [30, 30] });
+}
+
+function showResult(data) {
+  let html = `<p><strong>Algorithm:</strong> ${data.algorithm}</p >
+              <p><strong>Total distance:</strong> ${data.total_distance} km</p >
+              <p><strong>Execution time:</strong> ${data.execution_time} s</p >
+              <p><strong>Order:</strong></p ><ol>`;
+  data.route.forEach(c => {
+    html += `<li>${c.name_en} (${c.name_zh})</li>`;
+  });
+  html += "</ol>";
+  resultBox.innerHTML = html;
+}
+
+document.getElementById("save-btn").onclick = async () => {
+  const ids = selectedIds();
+  if (ids.length < 2) { alert("Calculate a route first."); return; }
+
+  const name = document.getElementById("route-name").value || "Unnamed";
+  const algorithm = document.getElementById("algorithm").value;
+
+  await fetch(API + "/api/save_route", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name, route_ids: ids, algorithm,
+      total_distance: 0, execution_time: 0
+    })
+  });
+  alert("Route saved.");
+};
+
+document.getElementById("gpx-btn").onclick = () => downloadExport("gpx");
+document.getElementById("geojson-btn").onclick = () => downloadExport("geojson");
+
+async function downloadExport(type) {
+  const ids = selectedIds();
+  if (ids.length < 2) { alert("Select at least 2 cities."); return; }
+
+  const res = await fetch(`${API}/api/export/${type}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ city_ids: ids, algorithm: "two_opt" })
+  });
+
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = type === "gpx" ? "route.gpx" : "route.geojson";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+loadCities();
+</script>
+</body>
+</html>

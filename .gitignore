@@ -1,5 +1,11 @@
-.build/
-scripts/
-main.zip
+venv/
 __pycache__/
 *.pyc
+*.pyd
+*.exe
+*.zip
+travel.db
+dist/
+build/
+.vscode/
+.idea/

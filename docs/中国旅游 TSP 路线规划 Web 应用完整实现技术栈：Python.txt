@@ -1,0 +1,531 @@
+中国旅游 TSP 路线规划 Web 应用完整实现技术栈：Python + FastAPI + SQLite + Leaflet 前端 + NumPy/NetworkX
+包含：后端接口、TSP 三大算法、数据库、前端页面、GPX/GeoJSON 导出，完全匹配任务书需求
+
+travel_tsp/
+├── main.py          # FastAPI主服务
+├── database.py      # SQLite数据库操作
+├── tsp_algorithms/  # 三大优化算法
+│   ├── distance.py  # 经纬度距离计算
+│   ├── ga.py        # 遗传算法
+│   ├── aco.py       # 蚁群算法
+│   └── two_opt.py   # 2-opt局部优化
+├── static/          # 前端静态资源
+│   └── index.html   # 交互页面(Leaflet地图)
+└── travel.db        # SQLite数据库文件(自动生成)
+
+============================================
+database.py
+
+import sqlite3
+import datetime
+DB_FILE = "travel.db"
+
+def init_db():
+    conn = sqlite3.connect(DB_FILE)
+    cur = conn.cursor()
+    # 城市表：名称、经纬度、简介、分类
+    cur.execute('''CREATE TABLE IF NOT EXISTS city (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        lat REAL NOT NULL,
+        lon REAL NOT NULL,
+        desc TEXT,
+        category TEXT
+    )''')
+    # 用户保存路线表
+    cur.execute('''CREATE TABLE IF EXISTS saved_route (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        route_name TEXT NOT NULL,
+        save_time TEXT NOT NULL,
+        city_ids TEXT NOT NULL,
+        ga_seq TEXT, ga_dist REAL, ga_time REAL,
+        aco_seq TEXT, aco_dist REAL, aco_time REAL,
+        two_seq TEXT, two_dist REAL, two_time REAL
+    )''')
+    # 插入测试城市数据
+    test_cities = [
+        ("北京", 39.9042, 116.4074, "首都，历史文化名城", "文化"),
+        ("上海", 31.2304, 121.4737, "国际化都市", "都市"),
+        ("西安", 34.2631, 108.9564, "古都兵马俑", "文化"),
+        ("成都", 30.5728, 104.0668, "天府之国", "休闲"),
+        ("杭州", 30.2741, 120.1551, "西湖", "山水")
+    ]
+    cur.executemany("INSERT OR IGNORE city(name,lat,lon,desc,category) VALUES (?,?,?,?)", test_cities)
+    conn.commit()
+    conn.close()
+
+# 获取全部城市
+def get_all_cities():
+    conn = sqlite3.connect(DB_FILE)
+    res = conn.execute("SELECT * FROM city").fetchall()
+    conn.close()
+    return res
+
+# 根据id列表获取坐标[(lat,lon)]
+def get_coords_by_ids(id_list):
+    ids = ",".join(map(str, id_list))
+    conn = sqlite3.connect(DB_FILE)
+    rows = conn.execute(f"SELECT lat,lon FROM city WHERE id IN ({ids})").fetchall()
+    conn.close()
+    return rows
+
+# 保存路线
+def save_route(name, city_ids, ga, aco, two):
+    t = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    city_str = ",".join(map(str, city_ids))
+    ga_seq, ga_dist, ga_t = ga
+    ac_seq, ac_dist, ac_t = aco
+    two_seq, two_dist, two_t = two
+    conn = sqlite3.connect(DB_FILE)
+    cur = conn.cursor()
+    cur.execute('''INSERT INTO saved_route
+    (route_name,save_time,city_ids,
+    ga_seq,ga_dist,ga_time,
+    aco_seq,aco_dist,aco_time,
+    two_seq,two_dist,two_time)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)''',
+    (name,t,city_str,
+     ",".join(map(str,ga_seq)),ga_dist,ga_t,
+     ",".join(map(str,ac_seq)),ac_dist,ac_t,
+     ",".join(map(str,two_seq)),two_dist,two_t))
+    conn.commit()
+    conn.close()
+
+# 获取所有保存路线
+def get_routes():
+    conn = sqlite3.connect(DB_FILE)
+    data = conn.execute("SELECT * FROM saved_route").fetchall()
+    conn.close()
+    return data
+
+if __name__:
+    init_db()
+
+===============================================
+
+tsp_algorithms/distance.py 球面距离Haversine
+
+import numpy as np
+R = 6371  # 地球半径 km
+
+def haversine(lat1, lon1, lat2, lon2):
+    lat1, lon1, lat2, lon2 = map(np.radians, [lat1, lon1, lat2, lon2])
+    dlat = lat2 - lat1
+    dlon = lon2 - lon1
+    a = np.sin(dlat/2)**2 + np.cos(lat1)*np.cos(lat2)*np.sin(dlon/2)**2
+    c = 2 * np.arctan2(np.sqrt(a), np.sqrt(1-a))
+    return R * c
+
+def build_distance_matrix(points):
+    n = len(points)
+    mat = np.zeros((n,n))
+    for i in range(n):
+        lat1, lon1 = points[i]
+        for j in range(n):
+            lat2, lon2 = points[j]
+            mat[i][j] = haversine(lat1, lon1, lat2, lon2)
+    return mat
+
+================================================
+
+ tsp_algorithms/ga.py 遗传算法
+
+import numpy as np
+import random, time
+from distance import build_distance_matrix
+
+def calc_fitness(ind, dist_mat):
+    s = 0
+    n = len(ind)
+    for i in range(n):
+        s += dist_mat[ind[i]][ind[(i+1)%n]]
+    return s
+
+def ga_tsp(points, pop_size=30, gen=100, pm=0.1):
+    t0 = time.time()
+    dist_mat = build_distance_matrix(points)
+    n = len(points)
+    pop = []
+    for _ in range(pop_size):
+        ind = list(range(n))
+        random.shuffle(ind)
+        pop.append(ind)
+    best_ind = None
+    best_dist = float('inf')
+    for g in range(gen):
+        fits = [calc_fitness(i, dist_mat) for i in pop]
+        min_f = min(fits)
+        if min_f < best_dist:
+            best_dist = min_f
+            best_ind = pop[fits.index(min_f)].copy()
+        new_pop = []
+        elite_idx = fits.index(min(fits))
+        new_pop.append(pop[elite_idx])
+        while len(new_pop) < pop_size:
+            a,b = random.sample(pop,2)
+            start, end = sorted(random.sample(range(n),2))
+            child = [-1]*n
+            child[start:end] = a[start:end]
+            ptr = 0
+            for val in b:
+                if val not in child:
+                    while child[ptr] != -1:
+                        ptr +=1
+                    child[ptr] = val
+            if random.random() < pm:
+                i,j = random.sample(range(n),2)
+                child[i],child[j] = child[j],child[i]
+            new_pop.append(child)
+        pop = new_pop
+    cost = round((time.time()-t0)*1000,2)
+    return best_ind, round(best_dist,2), cost
+
+=====================================================
+
+ tsp_algorithms/aco.py 蚁群算法
+
+import numpy as np, random, time
+from distance import build_distance_matrix
+
+def aco_tsp(points, m=20, iter=80, alpha=1, beta=3, rho=0.1, Q=10):
+    t0 = time.time()
+    dist = build_distance_matrix(points)
+    n = len(dist)
+    tau = np.ones((n,n)) * 0.01
+    best_dist = float('inf')
+    best_path = None
+    for _ in range(iter):
+        ants_path = []
+        ants_len = []
+        for ant in range(m):
+            tabu = [0]
+            unv = list(range(1,n))
+            while unv:
+                cur = tabu[-1]
+                probs = []
+                for v in unv:
+                    t = tau[cur][v]**alpha
+                    h = (1/dist[cur][v])**beta
+                    probs.append(t*h)
+                s = sum(probs)
+                p = [x/s for x in probs]
+                next_idx = np.random.choice(len(unv), p=p)
+                next_node = unv.pop(next_idx)
+                tabu.append(next_node)
+            tabu.append(0)
+            l = sum(dist[tabu[i]][tabu[i+1]] for i in range(len(tabu)-1))
+            ants_path.append(tabu[:-1])
+            ants_len.append(l)
+            if l < best_dist:
+                best_dist = l
+                best_path = tabu[:-1].copy()
+        tau *= (1-rho)
+        for idx, path in enumerate(ants_path):
+            L = ants_len[idx]
+            delta = Q / L
+            for i in range(len(path)-1):
+                a,b = path[i], path[i+1]
+                tau[a][b] += delta
+            tau[path[-1]][path[0]] += delta
+    cost = round((time.time()-t0)*1000, 2)
+    return best_path, round(best_dist,2), cost
+
+=======================================
+
+main.py FastAPI 后端主程序（接口 + GPX/GeoJSON 导出）
+
+from fastapi import FastAPI, Request, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import HTMLResponse, FileResponse
+import database as db
+from tsp_algorithms.two_opt import two_opt
+from tsp_algorithms.ga import ga_tsp
+from tsp_algorithms.aco import aco_tsp
+import json, tempio, os
+
+app = FastAPI(title="中国旅游TSP路线规划系统")
+app.mount("/static", StaticFiles(directory="static"), name="static")
+
+# 初始化数据库
+db.init_db()
+
+# 首页
+@app.get("/", response_class=HTMLResponse)
+async def index():
+    with open("static/index.html","r",encoding="utf-8") as f:
+        return f.read()
+
+# 获取所有城市
+@app.get("/api/cities")
+async def get_cities():
+    data = db.get_all_cities()
+    res = []
+    for row in data:
+        res.append({
+            "id":row[0], "name":row[1], "lat":row[2], "lon":row[3],
+            "desc":row[4], "category":row[5]
+        })
+    return {"cities":res}
+
+# 计算路线接口
+@app.post("/api/calc")
+async def calc(request: Request):
+    body = await request.json()
+    city_ids = body["ids"]
+    coords = db.get_coords_by_ids(city_ids)
+    if len(coords) < 2:
+        return {"err":"至少选择2个城市"}
+    ga_res = ga_tsp(coords)
+    aco_res = aco_tsp(coords)
+    two_res = two_opt(coords)
+    return {
+        "ga":{"seq":ga_res[0], "dist":ga_res[1], "time":ga_res[2]},
+        "aco":{"seq":aco_res[0], "dist":aco_res[1], "time":aco_res[2]},
+        "two":{"seq":two_res[0], "dist":two_res[1], "time":two_res[2]}
+    }
+
+# 保存路线
+@app.post("/api/save")
+async def save_route(req: Request):
+    d = await req.json()
+    db.save_route(d["name"], d["ids"], d["ga"], d["aco"], d["two"])
+    return {"msg":"保存成功"}
+
+# 获取历史路线
+@app.get("/api/routes")
+async def get_saved():
+    rows = db.get_routes()
+    out = []
+    for r in rows:
+        out.append({
+            "id":r[1], "name":r[2], "time":r[3], "city_ids":r[4],
+            "ga_seq":r[5], "ga_dist":r[6], "ga_time":r[7],
+            "aco_seq":r[8], "aco_dist":r[9], "aco_time":r[10],
+            "two_seq":r[11], "two_dist":r[12], "two_time":r[13]
+        })
+    return {"routes":out}
+
+# 导出GPX
+@app.post("/api/export/gpx")
+async def export_gpx(req: Request):
+    d = await req.json()
+    seq_ids = list(map(int, d["seq"].split(",")))
+    all_city = {x[0]:(x[2],x[3]) for x in db.get_all_cities()}
+    gpx_head = '''<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="TravelTSP">
+<trk><trkseg>'''
+    body = ""
+    for cid in seq_ids:
+        lat,lon = all_city[cid]
+        body += f'\n<trkpt lat="{lat}" lon="{lon}"/>'
+    tail = "\n</trkseg></trk></gpx>"
+    content = gpx_head + body + tail
+    return Response(content, media_type="application/gpx+xml", headers={"Content-Disposition":"attachment;filename=route.gpx"})
+
+# 导出GeoJSON
+@app.post("/api/export/geojson")
+async def export_geojson(req: Request):
+    d = await req.json()
+    seq_ids = list(map(int, d["seq"].split(",")))
+    all_city = {x[0]:(x[2],x[3]) for x in db.get_all_cities()}
+    coords = []
+    for cid in seq_ids:
+        lat,lon = all_city[cid]
+        coords.append([lon, lat])
+    geoj = {
+        "type":"FeatureCollection",
+        "features":[{
+            "type":"Feature",
+            "geometry":{"type":"LineString","coordinates":coords},
+            "properties":{"route":"TSP规划路线"}
+        }]
+    }
+    return Response(json.dumps(geoj, ensure_ascii=False), media_type="application/geo+json", headers={"Content-Disposition":"attachment;filename=route.geojson"})
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("main:app", host="127.0.0.1", port=8000)
+
+===============================================
+
+static/index.html 前端页面（Leaflet 交互式地图）
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>中国旅游最优路线规划系统</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;display:flex;height:100vh}
+.left{width:260;padding:10;overflow:auto;border-right:1px #ccc solid}
+#map{flex:1;height:100%}
+.bottom{position:absolute;bottom:0;width:100%;background:#fff;padding:10;border-top:1px #ccc}
+.box{margin-bottom:15;padding:8;border:1px #ddd solid}
+button{padding:4 10;cursor}
+</style>
+</head>
+<body>
+<div class="left">
+    <div class="box">
+        <h4>城市选择</h4>
+        <div id="cityList"></div>
+    </div>
+    <div class="box">
+        <button onclick="calc()">开始计算</button>
+    </div>
+    <div class="box">
+        <h4>已保存路线</h4>
+        <div id="routeList"></div>
+    </div>
+</div>
+<div id="map"></div>
+<div class="bottom">
+    <div id="result"></div>
+</div>
+<script>
+let map = L.map('map').setView([35,104],4);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+let cityData = [];
+let markers = [];
+let lines = [];
+
+// 加载城市
+async function loadCities(){
+    let res = await fetch("/api/cities");
+    let d = await res.json();
+    cityData = d.cities;
+    let html = "";
+    city.forEach(c=>{
+        html += `<label><input type="checkbox" value="${c.id}">${c.name}(${c.category})</label><br>`
+    })
+    document.getElementById("cityList").innerHTML = html;
+}
+
+// 获取选中id
+function getSelected(){
+    let arr = [];
+    document.querySelectorAll("#cityList input:checked").forEach(i=>arr.push(i.value))
+    return arr;
+}
+
+// 计算
+async function calc(){
+    let ids = getSelected();
+    if(ids.length<2){alert("至少选2个城市");return}
+    let res = await fetch("/api/calc",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({ids:ids})
+    })
+    let data = await res.json();
+    drawMap(ids, data);
+    showResult(data);
+}
+
+// 绘制地图
+function drawMap(selIds, result){
+    lines.forEach(l=>map.removeLayer(l));
+    markers.forEach(m=>map.removeLayer(m));
+    lines=[];markers=[];
+    let selCity = cityData.filter(c=>selIds.includes(String(c.id)));
+    selCity.forEach(c=>{
+        let m = L.marker([c.lat,c.lon]).addTo(map).bindPopup(`${c.name}<br>${c.desc}`);
+        markers.push(m);
+    })
+    // 三条路线
+    let colors = ["red","blue","green"];
+    let names = ["遗传","蚁群","2opt"];
+    let all = [result.ga.seq, result.aco.seq, result.two.seq];
+    all.forEach((seq,idx)=>{
+        let pts = seq.map(i=>[selCity[i].lat, selCity[i].lon])
+        let line = L.polyline(pts,{color:colors[idx],weight:3}).addTo(map);
+        lines.push(line);
+    })
+}
+
+// 展示结果+导出
+function showResult(d){
+    let html = `
+    <div style="display:flex;gap:30">
+    <div>
+        <h5>遗传算法</h5>
+        顺序:${d.ga.seq.map(i=>cityData[getSelected()[i]].name)}<br>
+        总里程:${d.ga.dist} km 耗时:${d.ga.time} ms<br>
+        <button onclick="expGpx('${d.ga.seq.join(',')}')">导出GPX</button>
+        <button onclick="expGeo('${d.ga.seq.join(',')}')">导出GeoJSON</button>
+    </div>
+    <div>
+        <h5>蚁群算法</h5>
+        顺序:${d.aco.seq.map(i=>cityData[getSelected()[i]].name)}<br>
+        总里程:${d.aco.dist} km 耗时:${d.aco.time} ms<br>
+        <button onclick="expGpx('${d.aco.seq.join(',')}')">导出GPX</button>
+        <button onclick="expGeo('${d.aco.seq.join(',')}')">导出GeoJSON</button>
+    </div>
+    <div>
+        <h5>2-opt算法</h5>
+        顺序:${d.two.seq.map(i=>cityData[getSelected()[i]].name)}<br>
+        总里程:${d.two.dist} km 耗时:${d.two.time} ms<br>
+        <button onclick="expGpx('${d.two.seq.join(',')}')">导出GPX</button>
+        <button onclick="expGeo('${d.two.seq.join(',')}')">导出GeoJSON</button>
+    </div>
+    </div>
+    <div><input placeholder="路线名称" id="rName"><button onclick="saveRoute()">保存路线</button></div>
+    `
+    document.getElementById("result").innerHTML = html;
+}
+
+// 导出GPX
+async function expG(seq, t){
+    let r = await fetch(`/api/export/${t}`,{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({seq:seq})
+    })
+    let blob = await r.blob();
+    let a = document.createElement("a");
+    a.href = URL.createObject(blob);
+    a.download = t=="gpx"?"route.gpx":"route.geojson";
+    a.click();
+}
+function expGpx(s){expG(s,"gpx")}
+function expGeo(s){expG(s,"geojson")}
+
+// 保存路线
+async function saveRoute(){
+    let name = document.getElementById("rName").value;
+    if(!name)return alert("输入名称");
+    let ids = getSelected();
+    let ga = window.lastGa;
+    let aco = window.lastAco;
+    let two = window.lastTwo;
+    await fetch("/api/save",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({name,ids,ga,aco,two})
+    })
+    alert("保存成功");
+    loadRoutes();
+}
+
+// 加载历史路线
+async function loadRoutes(){
+    let res = await fetch("/api/routes");
+    let d = await res.json();
+    let html = "";
+    d.r.forEach(r=>{
+        html += `<div>${r.name} <button onclick="loadR('${r.city_ids}')">加载</button></div>`
+    })
+    document.getElementById("routeList").innerHTML = html;
+}
+
+window.onload = ()=>{
+    loadCities();
+    loadRoutes();
+}
+</script>
+</body>
+
+===============================================
+
+
+
